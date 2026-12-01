@@ -1,13 +1,13 @@
 {
-  "_AvatarEditor-CqwSYOTp.js": {
-    "file": "assets/AvatarEditor-CqwSYOTp.js",
+  "_AvatarEditor-4AptFHIK.js": {
+    "file": "assets/AvatarEditor-4AptFHIK.js",
     "name": "AvatarEditor",
     "imports": [
-      "_WorldModel-CA5BX-8N.js"
+      "_WorldModel-ClnkDzXu.js"
     ]
   },
-  "_WorldModel-CA5BX-8N.js": {
-    "file": "assets/WorldModel-CA5BX-8N.js",
+  "_WorldModel-ClnkDzXu.js": {
+    "file": "assets/WorldModel-ClnkDzXu.js",
     "name": "WorldModel",
     "imports": [
       "_buildings-Cn1pCzGo.js"
@@ -20,19 +20,19 @@
     "file": "assets/buildings-Cn1pCzGo.js",
     "name": "buildings"
   },
-  "_editor-BIZMiQpm.js": {
-    "file": "assets/editor-BIZMiQpm.js",
+  "_editor-DQnJkZiG.css": {
+    "file": "assets/editor-DQnJkZiG.css",
+    "src": "_editor-DQnJkZiG.css"
+  },
+  "_editor-xV7qoKAS.js": {
+    "file": "assets/editor-xV7qoKAS.js",
     "name": "editor",
     "imports": [
-      "_WorldModel-CA5BX-8N.js"
+      "_WorldModel-ClnkDzXu.js"
     ],
     "css": [
       "assets/editor-DQnJkZiG.css"
     ]
-  },
-  "_editor-DQnJkZiG.css": {
-    "file": "assets/editor-DQnJkZiG.css",
-    "src": "_editor-DQnJkZiG.css"
   },
   "_preview-CDxcuptg.js": {
     "file": "assets/preview-CDxcuptg.js",
@@ -45,15 +45,15 @@
     "isDynamicEntry": true
   },
   "src/admin.ts": {
-    "file": "assets/admin-D9bo1T2k.js",
+    "file": "assets/admin-DkhAMM-l.js",
     "name": "admin",
     "src": "src/admin.ts",
     "isEntry": true,
     "imports": [
-      "_WorldModel-CA5BX-8N.js",
+      "_WorldModel-ClnkDzXu.js",
       "_buildings-Cn1pCzGo.js",
       "_preview-CDxcuptg.js",
-      "_editor-BIZMiQpm.js"
+      "_editor-xV7qoKAS.js"
     ]
   },
   "src/assets/fonts/manrope-300.json": {
@@ -82,31 +82,31 @@
     ]
   },
   "src/island-preview.ts": {
-    "file": "assets/island-CGFlCLAV.js",
+    "file": "assets/island-CPQz5TOF.js",
     "name": "island",
     "src": "src/island-preview.ts",
     "isEntry": true,
     "imports": [
-      "_WorldModel-CA5BX-8N.js",
-      "_AvatarEditor-CqwSYOTp.js",
-      "_editor-BIZMiQpm.js"
+      "_WorldModel-ClnkDzXu.js",
+      "_AvatarEditor-4AptFHIK.js",
+      "_editor-xV7qoKAS.js"
     ],
     "css": [
       "assets/island-C8paxQhw.css"
     ]
   },
   "src/main.ts": {
-    "file": "assets/main-CA3f2YyB.js",
+    "file": "assets/main-CRxPWwE9.js",
     "name": "main",
     "src": "src/main.ts",
     "isEntry": true,
     "imports": [
-      "_WorldModel-CA5BX-8N.js",
-      "_AvatarEditor-CqwSYOTp.js",
+      "_WorldModel-ClnkDzXu.js",
+      "_AvatarEditor-4AptFHIK.js",
       "_buildings-Cn1pCzGo.js"
     ],
     "css": [
-      "assets/main-xQl6Nyx4.css"
+      "assets/main-Bhz63wgO.css"
     ],
     "assets": [
       "assets/manrope-300-DNp6adrr.json",
