@@ -1812,6 +1812,34 @@ kbd {
   transition: border-color 0.2s;
 }
 
+.dw-quality + .dw-quality {
+  margin-left: 8px;
+}
+
+.dw-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.is-captured .dw-crosshair {
+  opacity: 0.9;
+}
+
+.dw-crosshair.is-aiming {
+  transform: scale(1.8);
+}
+
 .dw-quality:hover,
 .dw-quality:focus-within {
   border-color: var(--dw-primary);

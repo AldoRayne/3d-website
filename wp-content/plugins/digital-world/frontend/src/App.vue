@@ -6,6 +6,7 @@ import type { CameraTransition, Layout, WorldObject } from '@/types'
 import { isEditableTarget, isWebGLAvailable, WorldScene, type StandLayout } from '@/world/WorldScene'
 import { STAND_SLUG } from '@/world/stand'
 import { QUALITY_LABELS, readQuality, saveQuality, type Quality, type Tier } from '@/world/quality'
+import { CONTROL_LABELS, readControls, saveControls, type ControlMode } from '@/world/controls'
 import { authConfig, currentUser, fetchIslands, inviteLink, logout, renewInviteLink, resetAvatar, resetLayout, saveAvatar, saveLayout, setIslandOpen, type IslandsResponse } from '@/auth'
 import { avatarDiff, resolveAvatar, sameAvatar, type Avatar } from '@/world/avatar'
 import { Presence, type PeerState } from '@/presence'
@@ -55,6 +56,18 @@ function onQualityChange() {
   scene.value?.setQuality(quality.value)
 }
 const touch = window.matchMedia('(pointer: coarse)').matches
+const controls = ref<ControlMode>(touch ? 'drag' : readControls())
+
+const CONTROL_HINTS: Record<ControlMode, string> = {
+  drag: '↑ ↓ ← → або WASD — йти, затисніть мишу й ведіть — повертати камеру й персонажа. Біля дверей натисніть Enter.',
+  lock: 'Клацніть по світу — миша керуватиме камерою. WASD — йти, клік по будинку в прицілі — відкрити, Esc — звільнити курсор.',
+}
+
+function onControlsChange() {
+  saveControls(controls.value)
+  scene.value?.setControls(controls.value)
+  showHint(CONTROL_HINTS[controls.value], 7000)
+}
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const zone = ref<string | null>(null)
 const entering = ref<string | null>(null)
@@ -1036,6 +1049,12 @@ onMounted(async () => {
         spawnJitter: realtime,
         quality: quality.value,
         onTier: (tier) => (qualityTier.value = tier),
+        controls: controls.value,
+        onCapture: (captured) => {
+          if (captured) {
+            showHint('Esc — звільнити курсор', 2600)
+          }
+        },
       })
       qualityTier.value = scene.value.tier
       buildWorld()
@@ -1055,7 +1074,7 @@ onMounted(async () => {
       showHint(
         touch
           ? 'Тапніть по землі, щоб іти. Біля дверей натисніть «Увійти».'
-          : '↑ ↓ — йти, ← → — повертати, затисніть мишу — озирнутися. Біля дверей натисніть Enter.',
+          : CONTROL_HINTS[controls.value],
         7000,
       )
     }
@@ -1112,6 +1131,12 @@ onBeforeUnmount(() => {
         <span class="dw-online__dot" aria-hidden="true" />
         На острові ще {{ peerCount }}
       </span>
+      <label v-if="webgl && !touch" class="dw-quality">
+        <span class="dw-quality__label">Керування</span>
+        <select v-model="controls" class="dw-quality__select" @change="onControlsChange">
+          <option v-for="key in (Object.keys(CONTROL_LABELS) as ControlMode[])" :key="key" :value="key">{{ CONTROL_LABELS[key] }}</option>
+        </select>
+      </label>
       <label v-if="webgl" class="dw-quality">
         <span class="dw-quality__label">Графіка</span>
         <select v-model="quality" class="dw-quality__select" @change="onQualityChange">

@@ -12,7 +12,7 @@ const LOOK: Record<string, [yaw: number, pitch: number, reply: string]> = {
   left: [QUARTER, 0, 'Дивлюся ліворуч.'],
   right: [-QUARTER, 0, 'Дивлюся праворуч.'],
   back: [Math.PI, 0, 'Дивлюся назад.'],
-  up: [0, -0.3, 'Дивлюся вгору.'],
+  up: [0, -0.9, 'Дивлюся вгору.'],
   down: [0, 0.85, 'Дивлюся вниз.'],
   ahead: [0, 0, 'Дивлюся вперед.'],
 }

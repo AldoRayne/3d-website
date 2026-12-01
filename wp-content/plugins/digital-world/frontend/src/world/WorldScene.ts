@@ -19,6 +19,7 @@ import { PageFigure } from './figure'
 import { RemotePlayers, type RemoteState } from './remotes'
 import type { Avatar } from './avatar'
 import type { Placement, PlacementProblem } from './WorldModel'
+import type { ControlMode } from './controls'
 import { CAPPED_FPS, lowerTier, qualityProfile, resolveTier, type Quality, type QualityProfile, type Tier } from './quality'
 
 export { isEditableTarget, isWebGLAvailable } from './dom'
@@ -43,7 +44,7 @@ interface Sweep {
 }
 
 export const MIN_DISTANCE = 4
-export const MAX_DISTANCE = 20
+export const MAX_DISTANCE = 30
 const DRIVE_LIMIT = 80
 const SPIN_DURATION = 7
 const ORBIT_DURATION = 24
@@ -87,10 +88,27 @@ export interface WorldSceneOptions {
   spawnJitter?: boolean
   quality?: Quality
   onTier?: (tier: Tier) => void
+  controls?: ControlMode
+  onCapture?: (captured: boolean) => void
 }
 
 const WALK_SPEED = 5.2
 const TURN_SPEED = 2.6
+const BACK_FACTOR = 0.55
+const STRAFE_FACTOR = 0.8
+const MAX_TWIST = Math.PI / 4
+const FACE_RATE = 10
+const FOLLOW_RATE = 4
+const MOUSE_YAW = 0.006
+const MOUSE_PITCH = 0.004
+const LOCK_YAW = 0.0026
+const LOCK_PITCH = 0.002
+const SHOULDER_SIDE = 0.85
+const SHOULDER_UP = 0.35
+const PITCH_MIN = -1.11
+const GROUND_CLEARANCE = 0.25
+const LOOK_UP_LIFT = 2.2
+const PITCH_MAX = 1.1
 const EYE = new THREE.Vector3(0, 1.6, 0)
 const UP = new THREE.Vector3(0, 1, 0)
 const SEE_TARGET = new THREE.Vector3(0, 1.3, 0)
@@ -129,6 +147,10 @@ function removeEnterButton(frame: HTMLIFrameElement) {
 
 function headingOf(direction: THREE.Vector3) {
   return Math.atan2(direction.x, direction.z)
+}
+
+function wrapAngle(angle: number) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle))
 }
 
 export class WorldScene {
@@ -195,6 +217,13 @@ export class WorldScene {
   private reading = false
   private yawOffset = 0
   private pitchOffset = 0
+  private camYaw = 0
+  private camPitch = 0
+  private follow = true
+  private controls: ControlMode = 'drag'
+  private captured = false
+  private shoulder = 0
+  private crosshair: HTMLDivElement
   private distance = 9
   private look = new THREE.Vector3()
   private cinematicLook = new THREE.Vector3()
@@ -242,6 +271,11 @@ export class WorldScene {
     this.veil.className = 'dw-veil'
     container.appendChild(this.veil)
 
+    this.crosshair = document.createElement('div')
+    this.crosshair.className = 'dw-crosshair'
+    container.appendChild(this.crosshair)
+    this.controls = options.controls ?? 'drag'
+
     this.camera = new THREE.PerspectiveCamera(55, width / height, 0.1, 500)
     this.distance = this.defaultDistance
 
@@ -282,6 +316,7 @@ export class WorldScene {
     window.addEventListener('keyup', this.onKeyUp)
     window.addEventListener('blur', this.onBlur)
     document.addEventListener('visibilitychange', this.onVisibility)
+    document.addEventListener('pointerlockchange', this.onLockChange)
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup'] as const) {
       window.addEventListener(type, this.invalidate, { passive: true })
     }
@@ -312,6 +347,57 @@ export class WorldScene {
 
   get tier() {
     return this.profile.tier
+  }
+
+  setControls(mode: ControlMode) {
+    this.controls = mode
+    if (mode === 'drag') {
+      this.release()
+    }
+  }
+
+  private capture() {
+    const canvas = this.renderer.domElement
+    try {
+      const request = canvas.requestPointerLock() as unknown
+      if (request instanceof Promise) {
+        request.catch(() => undefined)
+      }
+    } catch {
+      return
+    }
+  }
+
+  private release() {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock()
+    }
+  }
+
+  private onLockChange = () => {
+    const captured = document.pointerLockElement === this.renderer.domElement
+    if (captured === this.captured) {
+      return
+    }
+    this.captured = captured
+    this.drag = null
+    this.keys.clear()
+    this.container.classList.toggle('is-captured', captured)
+    if (!captured) {
+      this.crosshair.classList.remove('is-aiming')
+      this.setHovered(null)
+    }
+    this.invalidate()
+    this.options.onCapture?.(captured)
+  }
+
+  private aimCenter() {
+    this.pointer.set(0, 0)
+    this.raycaster.setFromCamera(this.pointer, this.camera)
+    const slug = this.pickObject()
+    this.setHovered(slug)
+    this.crosshair.classList.toggle('is-aiming', !!slug)
+    return slug
   }
 
   setQuality(quality: Quality) {
@@ -466,8 +552,7 @@ export class WorldScene {
     this.player.position.set(point.x, 0, point.z)
     this.player.heading = heading
     this.clearMotion()
-    this.yawOffset = 0
-    this.pitchOffset = 0
+    this.resetView()
     this.mode = 'chase'
     this.snapCamera()
     this.updateZone()
@@ -480,12 +565,25 @@ export class WorldScene {
     this.camera.lookAt(this.look)
   }
 
+  private resetView() {
+    this.camYaw = this.player.heading
+    this.camPitch = 0
+    this.yawOffset = 0
+    this.pitchOffset = 0
+    this.follow = true
+  }
+
   private chasePose() {
-    const yaw = this.player.heading + this.yawOffset
-    const base = THREE.MathUtils.clamp(0.36 + this.pitchOffset, 0.05, 1.25)
+    const yaw = this.camYaw + this.yawOffset
+    const base = THREE.MathUtils.clamp(0.36 + this.camPitch + this.pitchOffset, -0.75, 1.47)
     const target = this.player.position.clone().add(EYE)
+    if (this.shoulder > 0) {
+      target.x -= Math.cos(this.camYaw) * SHOULDER_SIDE * this.shoulder
+      target.z += Math.sin(this.camYaw) * SHOULDER_SIDE * this.shoulder
+      target.y += SHOULDER_UP * this.shoulder
+    }
     let chosen: { direction: THREE.Vector3; distance: number } | null = null
-    for (const pitch of [base, Math.max(base, 0.75), Math.max(base, 1.05)]) {
+    for (const pitch of base > 0.05 ? [base, Math.max(base, 0.75), Math.max(base, 1.05)] : [base]) {
       const direction = new THREE.Vector3(
         -Math.sin(yaw) * Math.cos(pitch),
         Math.sin(pitch),
@@ -502,8 +600,15 @@ export class WorldScene {
       }
     }
     const best = chosen as { direction: THREE.Vector3; distance: number }
+    if (best.direction.y < 0) {
+      best.distance = Math.min(best.distance, (target.y - GROUND_CLEARANCE) / -best.direction.y)
+    }
     this.raycaster.far = Infinity
-    return { position: target.clone().addScaledVector(best.direction, best.distance), target }
+    const position = target.clone().addScaledVector(best.direction, best.distance)
+    if (base < 0) {
+      target.y += LOOK_UP_LIFT * Math.min(1, -base / 0.75)
+    }
+    return { position, target }
   }
 
   placeAtDoor(slug: string) {
@@ -553,6 +658,7 @@ export class WorldScene {
     this.cancelWalk()
     this.orbit = null
     this.mode = 'chase'
+    this.follow = true
     this.drive = { move: direction, turn: 0, remaining: distance ?? DRIVE_LIMIT, stuck: 0 }
     return true
   }
@@ -564,6 +670,7 @@ export class WorldScene {
     this.cancelWalk()
     this.orbit = null
     this.mode = 'chase'
+    this.follow = true
     this.drive = { move: 0, turn: angle > 0 ? 1 : -1, remaining: Math.abs(angle), stuck: 0 }
     return true
   }
@@ -628,8 +735,7 @@ export class WorldScene {
     this.spin = null
     this.viewHold = false
     this.mode = 'chase'
-    this.yawOffset = 0
-    this.pitchOffset = 0
+    this.resetView()
     this.distance = this.defaultDistance
     return true
   }
@@ -669,6 +775,7 @@ export class WorldScene {
       return Promise.resolve(false)
     }
     this.mode = 'chase'
+    this.follow = true
     const last = points[points.length - 1]
     this.marker.position.set(last.x, 0.03, last.y)
     this.marker.visible = true
@@ -717,22 +824,28 @@ export class WorldScene {
       this.drive = null
       return
     }
-    const turn = (this.pressed(KEYS.left) ? 1 : 0) - (this.pressed(KEYS.right) ? 1 : 0)
+    const strafe = (this.pressed(KEYS.right) ? 1 : 0) - (this.pressed(KEYS.left) ? 1 : 0)
     const move = (this.pressed(KEYS.forward) ? 1 : 0) - (this.pressed(KEYS.back) ? 1 : 0)
     const before = new THREE.Vector2(this.player.position.x, this.player.position.z)
     let velocity: THREE.Vector2 | null = null
 
-    if (turn || move) {
+    if (strafe || move) {
       this.cancelWalk()
       this.drive = null
       this.spin = null
       this.viewHold = false
+      this.follow = false
       this.mode = 'chase'
-      this.player.heading += turn * TURN_SPEED * dt
-      if (move) {
-        const forward = this.player.forward
-        velocity = new THREE.Vector2(forward.x, forward.z).multiplyScalar(move * WALK_SPEED * (move > 0 ? 1 : 0.55))
-      }
+      this.absorbLook()
+      const yaw = this.camYaw
+      const forward = new THREE.Vector2(Math.sin(yaw), Math.cos(yaw))
+      const right = new THREE.Vector2(-Math.cos(yaw), Math.sin(yaw))
+      const direction = forward.multiplyScalar(move).add(right.multiplyScalar(strafe)).normalize()
+      const factor = move < 0 ? BACK_FACTOR : move === 0 ? STRAFE_FACTOR : 1
+      velocity = direction.multiplyScalar(WALK_SPEED * factor)
+      const relative = Math.atan2(strafe, move)
+      const twist = THREE.MathUtils.clamp(move < 0 ? wrapAngle(relative - Math.PI) : relative, -MAX_TWIST, MAX_TWIST)
+      this.faceTowards(yaw - twist, dt)
     } else if (this.drive) {
       const drive = this.drive
       this.viewHold = false
@@ -769,6 +882,8 @@ export class WorldScene {
       if (Math.abs(Math.atan2(Math.sin(target - this.player.heading), Math.cos(target - this.player.heading))) < 0.02) {
         this.faceAfterWalk = null
       }
+    } else if (!this.follow && this.mode === 'chase') {
+      this.faceTowards(this.camYaw, dt)
     }
 
     this.moveSpeed = 0
@@ -802,6 +917,21 @@ export class WorldScene {
     }
   }
 
+  private faceTowards(heading: number, dt: number) {
+    this.player.turnTowards(new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading)), dt, FACE_RATE)
+  }
+
+  private absorbLook() {
+    if (this.spin) {
+      this.spin = null
+      this.yawOffset = 0
+    }
+    this.camYaw = wrapAngle(this.camYaw + this.yawOffset)
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + this.pitchOffset, PITCH_MIN, PITCH_MAX)
+    this.yawOffset = 0
+    this.pitchOffset = 0
+  }
+
   private updateCamera(dt: number) {
     if (this.mode === 'reading') {
       return
@@ -826,10 +956,17 @@ export class WorldScene {
         this.yawOffset = spin.from
         this.spin = null
       }
-    } else if (!this.drag?.moved && !this.viewHold) {
+    } else if (!this.viewHold) {
       const decay = Math.exp(-dt * 3)
       this.yawOffset *= decay
       this.pitchOffset *= decay
+    }
+    this.shoulder += ((this.captured ? 1 : 0) - this.shoulder) * (1 - Math.exp(-dt * 6))
+    if (Math.abs(this.shoulder - (this.captured ? 1 : 0)) < 0.001) {
+      this.shoulder = this.captured ? 1 : 0
+    }
+    if (this.follow && this.mode === 'chase') {
+      this.camYaw += wrapAngle(this.player.heading - this.camYaw) * (1 - Math.exp(-dt * FOLLOW_RATE))
     }
     let position: THREE.Vector3
     let target: THREE.Vector3
@@ -1453,8 +1590,7 @@ export class WorldScene {
   private standCloseTimeline() {
     const fromCamera = this.camera.position.clone()
     const fromLook = this.cinematicLook.clone()
-    this.yawOffset = 0
-    this.pitchOffset = 0
+    this.resetView()
     const { position, target } = this.chasePose()
     const state = { fly: 0, grow: 1 }
     const tl = gsap.timeline()
@@ -1689,6 +1825,7 @@ export class WorldScene {
     this.activeScene = this.scene
     this.mode = 'chase'
     this.locked = false
+    this.resetView()
     this.snapCamera()
   }
 
@@ -2012,6 +2149,23 @@ export class WorldScene {
     if (this.locked) {
       this.hurry()
     }
+    if (this.controls === 'lock' && event.pointerType === 'mouse' && !this.locked && !this.reading) {
+      if (!this.captured) {
+        if (this.mode === 'overview' || this.mode === 'orbit') {
+          this.orbit = null
+          this.mode = 'chase'
+        }
+        this.capture()
+        return
+      }
+      if (event.button === 0) {
+        const slug = this.aimCenter()
+        if (slug) {
+          this.options.onObjectClick(slug)
+        }
+      }
+      return
+    }
     if (!this.drag) {
       this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
     }
@@ -2026,6 +2180,18 @@ export class WorldScene {
       this.onIslandMove(event)
       return
     }
+    if (this.captured) {
+      if (!this.locked) {
+        this.viewHold = false
+        this.absorbLook()
+        if (this.mode === 'chase') {
+          this.follow = false
+        }
+        this.camYaw = wrapAngle(this.camYaw - event.movementX * LOCK_YAW)
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + event.movementY * LOCK_PITCH, PITCH_MIN, PITCH_MAX)
+      }
+      return
+    }
     if (this.drag && this.drag.id === event.pointerId) {
       const dx = event.clientX - this.drag.x
       const dy = event.clientY - this.drag.y
@@ -2036,9 +2202,12 @@ export class WorldScene {
       if (this.drag.moved) {
         if (!this.locked) {
           this.viewHold = false
-          this.spin = null
-          this.yawOffset -= dx * 0.006
-          this.pitchOffset = THREE.MathUtils.clamp(this.pitchOffset + dy * 0.004, -0.3, 0.85)
+          this.absorbLook()
+          if (this.mode === 'chase') {
+            this.follow = false
+          }
+          this.camYaw = wrapAngle(this.camYaw - dx * MOUSE_YAW)
+          this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * MOUSE_PITCH, PITCH_MIN, PITCH_MAX)
         }
         this.drag.x = event.clientX
         this.drag.y = event.clientY
@@ -2203,6 +2372,9 @@ export class WorldScene {
     if (this.reading && this.space) {
       this.space.update(dt, elapsed)
     }
+    if (this.captured && (this.locked || this.reading || this.figureReady || this.islandReady)) {
+      this.release()
+    }
     this.stepPlayer(dt)
     this.updateZone()
     this.updateMotion()
@@ -2210,6 +2382,9 @@ export class WorldScene {
     const remotesMoved = this.remotes.update(dt, elapsed, !!this.options.reducedMotion)
     this.figure?.update(dt, elapsed, !!this.options.reducedMotion)
     this.updateCamera(dt)
+    if (this.captured) {
+      this.aimCenter()
+    }
     this.updateStandLayout()
     this.player.root.visible =
       this.standState === 'closed' || this.camera.position.distanceTo(this.player.position.clone().add(EYE)) > HIDE_PLAYER_WITHIN
@@ -2290,6 +2465,9 @@ export class WorldScene {
     window.removeEventListener('keyup', this.onKeyUp)
     window.removeEventListener('blur', this.onBlur)
     document.removeEventListener('visibilitychange', this.onVisibility)
+    document.removeEventListener('pointerlockchange', this.onLockChange)
+    this.release()
+    this.crosshair.remove()
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup'] as const) {
       window.removeEventListener(type, this.invalidate)
     }
