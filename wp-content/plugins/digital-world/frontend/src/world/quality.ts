@@ -10,6 +10,7 @@ export interface QualityProfile {
   antialias: boolean
   clouds: boolean
   idleFps: number
+  maxFps: number
 }
 
 export const QUALITY_LABELS: Record<Quality, string> = {
@@ -74,6 +75,7 @@ export function qualityProfile(tier: Tier, quality: Quality): QualityProfile {
         antialias: dpr < 2,
         clouds: true,
         idleFps: 20,
+        maxFps: 0,
       }
     case 'medium':
       return {
@@ -85,6 +87,7 @@ export function qualityProfile(tier: Tier, quality: Quality): QualityProfile {
         antialias: dpr < 1.5,
         clouds: true,
         idleFps: 15,
+        maxFps: 0,
       }
     case 'low':
       return {
@@ -96,9 +99,12 @@ export function qualityProfile(tier: Tier, quality: Quality): QualityProfile {
         antialias: false,
         clouds: false,
         idleFps: 10,
+        maxFps: 30,
       }
   }
 }
+
+export const CAPPED_FPS = 30
 
 export function lowerTier(tier: Tier): Tier | null {
   return tier === 'high' ? 'medium' : tier === 'medium' ? 'low' : null

@@ -303,7 +303,7 @@ export async function sculptPage(doc: Document, view: { width: number; height: n
   }
 
   for (const [, bucket] of buckets) {
-    const mesh = new THREE.InstancedMesh(bucket.geometry, glyphMaterial, bucket.matrices.length)
+    const mesh = own(new THREE.InstancedMesh(bucket.geometry, glyphMaterial, bucket.matrices.length))
     bucket.matrices.forEach((m, index) => {
       mesh.setMatrixAt(index, m)
       mesh.setColorAt(index, bucket.colors[index])
@@ -319,7 +319,7 @@ export async function sculptPage(doc: Document, view: { width: number; height: n
   if (dots.length) {
     const sphere = own(new THREE.SphereGeometry(1, 16, 12).translate(0, 0, 1))
     const material = own(riseMaterial(new THREE.MeshLambertMaterial({ color: accentColor }), rise))
-    const mesh = new THREE.InstancedMesh(sphere, material, dots.length)
+    const mesh = own(new THREE.InstancedMesh(sphere, material, dots.length))
     dots.forEach((m, index) => mesh.setMatrixAt(index, m))
     mesh.frustumCulled = false
     group.add(mesh)
@@ -375,7 +375,7 @@ export async function sculptPage(doc: Document, view: { width: number; height: n
   if (blocks.length) {
     const box = own(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5))
     const material = own(riseMaterial(new THREE.MeshLambertMaterial({ color: '#ffffff' }), rise))
-    const mesh = new THREE.InstancedMesh(box, material, blocks.length)
+    const mesh = own(new THREE.InstancedMesh(box, material, blocks.length))
     blocks.forEach((block, index) => {
       mesh.setMatrixAt(index, block.matrix)
       mesh.setColorAt(index, block.color)

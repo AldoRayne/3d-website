@@ -19,7 +19,7 @@ import { PageFigure } from './figure'
 import { RemotePlayers, type RemoteState } from './remotes'
 import type { Avatar } from './avatar'
 import type { Placement, PlacementProblem } from './WorldModel'
-import { lowerTier, qualityProfile, resolveTier, type Quality, type QualityProfile, type Tier } from './quality'
+import { CAPPED_FPS, lowerTier, qualityProfile, resolveTier, type Quality, type QualityProfile, type Tier } from './quality'
 
 export { isEditableTarget, isWebGLAvailable } from './dom'
 
@@ -148,6 +148,8 @@ export class WorldScene {
   private pace = { frames: 0, time: 0, refresh: 0, calm: 0, cooldown: 0, strain: 0 }
   private quality: Quality
   private profile: QualityProfile
+  private fpsCap = 0
+  private lastTick = -Infinity
   private lastActive = -Infinity
   private lastRender = -Infinity
   private lastShadow = -Infinity
@@ -213,6 +215,7 @@ export class WorldScene {
     const { clientWidth: width, clientHeight: height } = container
     this.quality = options.quality ?? 'auto'
     this.profile = qualityProfile(resolveTier(this.quality), this.quality)
+    this.fpsCap = this.profile.maxFps
 
     this.pages = new CSS3DRenderer()
     this.pages.setSize(width, height)
@@ -314,12 +317,14 @@ export class WorldScene {
   setQuality(quality: Quality) {
     this.quality = quality
     this.pace.strain = 0
+    this.fpsCap = 0
     this.applyProfile(qualityProfile(resolveTier(quality), quality))
   }
 
   private applyProfile(profile: QualityProfile) {
     const shadowsChanged = profile.shadows !== this.profile.shadows
     this.profile = profile
+    this.fpsCap = profile.maxFps || (this.quality === 'auto' ? this.fpsCap : 0)
     this.setRatioRange()
     this.ratio = this.maxRatio
     this.renderer.setPixelRatio(this.ratio)
@@ -2139,16 +2144,26 @@ export class WorldScene {
     const fps = pace.frames / pace.time
     pace.frames = 0
     pace.time = 0
-    pace.refresh = Math.max(pace.refresh * 0.98, fps)
+    if (!this.fpsCap) {
+      pace.refresh = Math.max(pace.refresh * 0.98, fps)
+    }
+    const target = this.fpsCap || pace.refresh
     let next = this.ratio
-    const strained = fps < 50 && fps < pace.refresh * 0.8
+    const strained = this.fpsCap ? fps < this.fpsCap * 0.8 : fps < CAPPED_FPS || (fps < 50 && fps < target * 0.8)
     if (strained && this.ratio === this.minRatio && pace.cooldown === 0) {
       pace.strain++
-      const lower = this.quality === 'auto' && pace.strain >= 3 ? lowerTier(this.profile.tier) : null
-      if (lower) {
+      if (this.quality === 'auto' && pace.strain >= 3) {
         pace.strain = 0
-        this.applyProfile(qualityProfile(lower, this.quality))
-        return
+        if (!this.fpsCap && pace.refresh > CAPPED_FPS * 1.5) {
+          this.fpsCap = CAPPED_FPS
+          pace.cooldown = 2
+          return
+        }
+        const lower = lowerTier(this.profile.tier)
+        if (lower) {
+          this.applyProfile(qualityProfile(lower, this.quality))
+          return
+        }
       }
     } else if (!strained) {
       pace.strain = 0
@@ -2156,7 +2171,7 @@ export class WorldScene {
     if (strained && pace.cooldown === 0) {
       next = Math.max(this.minRatio, this.ratio - 0.25)
       pace.calm = 0
-    } else if (fps > pace.refresh * 0.95) {
+    } else if (fps > target * 0.95) {
       pace.calm++
       if (pace.calm >= 3) {
         next = Math.min(this.maxRatio, this.ratio + 0.25)
@@ -2172,11 +2187,15 @@ export class WorldScene {
     }
   }
 
-  private loop = () => {
+  private loop = (now = performance.now()) => {
     if (this.disposed) {
       return
     }
     this.frame = requestAnimationFrame(this.loop)
+    if (this.fpsCap && now - this.lastTick < 1000 / this.fpsCap - 2) {
+      return
+    }
+    this.lastTick = now
     this.timer.update()
     const raw = this.timer.getDelta()
     const dt = Math.min(raw, 0.1)
