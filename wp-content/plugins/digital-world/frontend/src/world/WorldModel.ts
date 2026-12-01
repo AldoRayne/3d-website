@@ -590,6 +590,10 @@ export class WorldModel {
     this.clouds.add(grid.build({ shadows: false }))
   }
 
+  setCloudsVisible(visible: boolean) {
+    this.clouds.visible = visible
+  }
+
   animateClouds(elapsed: number) {
     this.clouds.position.x = ((elapsed * 0.6 + 80) % 160) - 80
   }

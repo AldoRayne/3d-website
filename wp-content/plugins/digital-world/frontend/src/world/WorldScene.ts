@@ -19,6 +19,7 @@ import { PageFigure } from './figure'
 import { RemotePlayers, type RemoteState } from './remotes'
 import type { Avatar } from './avatar'
 import type { Placement, PlacementProblem } from './WorldModel'
+import { lowerTier, qualityProfile, resolveTier, type Quality, type QualityProfile, type Tier } from './quality'
 
 export { isEditableTarget, isWebGLAvailable } from './dom'
 
@@ -84,6 +85,8 @@ export interface WorldSceneOptions {
   reducedMotion?: boolean
   avatar?: Avatar
   spawnJitter?: boolean
+  quality?: Quality
+  onTier?: (tier: Tier) => void
 }
 
 const WALK_SPEED = 5.2
@@ -104,6 +107,10 @@ const KEYS = {
   right: ['ArrowRight', 'KeyD'],
 }
 const ALL_KEYS = new Set(Object.values(KEYS).flat())
+const IDLE_AFTER = 1
+const SHADOW_REFRESH = 0.25
+const SUN_STEP = 4
+const SUN_OFFSET = new THREE.Vector3(28, 46, 18)
 
 function wait(ms: number) {
   return new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ms))
@@ -138,7 +145,16 @@ export class WorldScene {
   private maxRatio = 1
   private minRatio = 1
   private ratio = 1
-  private pace = { frames: 0, time: 0, refresh: 0, calm: 0, cooldown: 0 }
+  private pace = { frames: 0, time: 0, refresh: 0, calm: 0, cooldown: 0, strain: 0 }
+  private quality: Quality
+  private profile: QualityProfile
+  private lastActive = -Infinity
+  private lastRender = -Infinity
+  private lastShadow = -Infinity
+  private shadowDirty = true
+  private cameraSeen = new THREE.Matrix4()
+  private playerSeen = new THREE.Vector4(NaN, NaN, NaN, NaN)
+  private sunCell = new THREE.Vector2(NaN, NaN)
   private camera: THREE.PerspectiveCamera
   private timer = new THREE.Timer()
   private raycaster = new THREE.Raycaster()
@@ -187,7 +203,6 @@ export class WorldScene {
   private reservedRight = 0
   private timeline: gsap.core.Timeline | null = null
   private moveSpeed = 0
-  private shadows: boolean
   private presenceSlug = ''
   readonly remotes: RemotePlayers
 
@@ -196,20 +211,21 @@ export class WorldScene {
     private options: WorldSceneOptions,
   ) {
     const { clientWidth: width, clientHeight: height } = container
-    this.shadows = !this.lowPower
+    this.quality = options.quality ?? 'auto'
+    this.profile = qualityProfile(resolveTier(this.quality), this.quality)
 
     this.pages = new CSS3DRenderer()
     this.pages.setSize(width, height)
     this.pages.domElement.classList.add('dw-pages')
     container.appendChild(this.pages.domElement)
 
-    this.maxRatio = Math.min(window.devicePixelRatio || 1, 2)
-    this.minRatio = this.maxRatio >= 2 ? 1 : 0.75
+    this.setRatioRange()
     this.ratio = this.maxRatio
-    this.renderer = new THREE.WebGLRenderer({ antialias: this.maxRatio < 2, alpha: true, powerPreference: 'high-performance' })
+    this.renderer = new THREE.WebGLRenderer({ antialias: this.profile.antialias, alpha: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(this.ratio)
     this.renderer.setSize(width, height)
-    this.renderer.shadowMap.enabled = this.shadows
+    this.renderer.shadowMap.enabled = this.profile.shadows
+    this.renderer.shadowMap.autoUpdate = false
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.domElement.classList.add('dw-canvas')
     container.appendChild(this.renderer.domElement)
@@ -230,8 +246,8 @@ export class WorldScene {
     this.scene.fog = new THREE.Fog('#cfe9f8', 70, 220)
     this.scene.add(new THREE.HemisphereLight('#eaf6ff', '#7d6a4c', 1.5))
     this.sun = new THREE.DirectionalLight('#fff3d6', 2.2)
-    this.sun.castShadow = this.shadows
-    this.sun.shadow.mapSize.set(2048, 2048)
+    this.sun.castShadow = this.profile.shadows
+    this.sun.shadow.mapSize.setScalar(this.profile.shadowSize)
     this.sun.shadow.bias = -0.0005
     this.sun.shadow.normalBias = 0.04
     this.scene.add(this.sun, this.sun.target)
@@ -244,7 +260,8 @@ export class WorldScene {
     this.marker.position.y = 0.03
     this.marker.visible = false
 
-    this.model = new WorldModel({ shadows: this.shadows, standLeaf: true })
+    this.model = new WorldModel({ shadows: true, standLeaf: true })
+    this.model.setCloudsVisible(this.profile.clouds)
     if (options.avatar) {
       this.player.setAvatar(options.avatar)
     }
@@ -262,6 +279,9 @@ export class WorldScene {
     window.addEventListener('keyup', this.onKeyUp)
     window.addEventListener('blur', this.onBlur)
     document.addEventListener('visibilitychange', this.onVisibility)
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup'] as const) {
+      window.addEventListener(type, this.invalidate, { passive: true })
+    }
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
 
@@ -287,8 +307,110 @@ export class WorldScene {
     })
   }
 
-  private get lowPower() {
-    return window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600
+  get tier() {
+    return this.profile.tier
+  }
+
+  setQuality(quality: Quality) {
+    this.quality = quality
+    this.pace.strain = 0
+    this.applyProfile(qualityProfile(resolveTier(quality), quality))
+  }
+
+  private applyProfile(profile: QualityProfile) {
+    const shadowsChanged = profile.shadows !== this.profile.shadows
+    this.profile = profile
+    this.setRatioRange()
+    this.ratio = this.maxRatio
+    this.renderer.setPixelRatio(this.ratio)
+    this.renderer.shadowMap.enabled = profile.shadows
+    this.sun.castShadow = profile.shadows
+    if (this.sun.shadow.mapSize.x !== profile.shadowSize) {
+      this.sun.shadow.map?.dispose()
+      this.sun.shadow.map = null
+      this.sun.shadow.mapSize.setScalar(profile.shadowSize)
+    }
+    this.applyShadowCamera()
+    this.model.setCloudsVisible(profile.clouds)
+    if (shadowsChanged) {
+      this.scene.traverse((node) => {
+        const material = (node as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+        ;(Array.isArray(material) ? material : material ? [material] : []).forEach((m) => (m.needsUpdate = true))
+      })
+    }
+    this.pace.frames = 0
+    this.pace.time = 0
+    this.pace.cooldown = 2
+    this.invalidate()
+    this.options.onTier?.(profile.tier)
+  }
+
+  private setRatioRange() {
+    this.maxRatio = this.profile.maxRatio
+    this.minRatio = this.maxRatio >= 2 ? 1 : Math.min(this.maxRatio, 0.75)
+  }
+
+  private applyShadowCamera() {
+    const reach = this.profile.shadowReach
+    Object.assign(this.sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 140 })
+    this.sun.shadow.camera.updateProjectionMatrix()
+    this.shadowDirty = true
+  }
+
+  private invalidate = () => {
+    this.lastActive = this.timer.getElapsed()
+  }
+
+  private get busy() {
+    return (
+      this.keys.size > 0 ||
+      !!this.walk ||
+      !!this.drive ||
+      !!this.spin ||
+      !!this.orbit ||
+      !!this.drag ||
+      !!this.figure ||
+      !!this.island ||
+      this.reading ||
+      this.marker.visible ||
+      this.standState === 'opening' ||
+      this.standState === 'closing' ||
+      gsap.globalTimeline.getChildren(false, true, true).length > 0
+    )
+  }
+
+  private trackCamera() {
+    this.camera.updateMatrixWorld()
+    if (this.cameraSeen.equals(this.camera.matrixWorld)) {
+      return false
+    }
+    this.cameraSeen.copy(this.camera.matrixWorld)
+    return true
+  }
+
+  private trackPlayer() {
+    const { x, z } = this.player.position
+    const seen = this.playerSeen
+    const visible = this.player.root.visible ? 1 : 0
+    if (seen.x === x && seen.y === z && seen.z === this.player.heading && seen.w === visible) {
+      return false
+    }
+    seen.set(x, z, this.player.heading, visible)
+    return true
+  }
+
+  private followSun() {
+    const cx = Math.round(this.player.position.x / SUN_STEP) * SUN_STEP
+    const cz = Math.round(this.player.position.z / SUN_STEP) * SUN_STEP
+    if (this.sunCell.x === cx && this.sunCell.y === cz) {
+      return false
+    }
+    this.sunCell.set(cx, cz)
+    this.sun.target.position.set(cx, 0, cz)
+    this.sun.position.copy(this.sun.target.position).add(SUN_OFFSET)
+    this.sun.target.updateMatrixWorld()
+    this.sun.updateMatrixWorld()
+    return true
   }
 
   private get defaultDistance() {
@@ -312,9 +434,8 @@ export class WorldScene {
       building.anchor.add(new CSS2DObject(label))
       this.labelButtons.set(slug, label)
     }
-    const reach = 26
-    Object.assign(this.sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 140 })
-    this.sun.shadow.camera.updateProjectionMatrix()
+    this.applyShadowCamera()
+    this.invalidate()
     this.placeAt(this.spawnPoint(), this.model.spawnHeading)
     this.applyHighlight()
   }
@@ -1997,6 +2118,7 @@ export class WorldScene {
       this.keys.clear()
     } else if (!this.frame && !this.disposed) {
       this.timer.update()
+      this.invalidate()
       this.loop()
     }
   }
@@ -2019,7 +2141,19 @@ export class WorldScene {
     pace.time = 0
     pace.refresh = Math.max(pace.refresh * 0.98, fps)
     let next = this.ratio
-    if (fps < 50 && fps < pace.refresh * 0.8 && pace.cooldown === 0) {
+    const strained = fps < 50 && fps < pace.refresh * 0.8
+    if (strained && this.ratio === this.minRatio && pace.cooldown === 0) {
+      pace.strain++
+      const lower = this.quality === 'auto' && pace.strain >= 3 ? lowerTier(this.profile.tier) : null
+      if (lower) {
+        pace.strain = 0
+        this.applyProfile(qualityProfile(lower, this.quality))
+        return
+      }
+    } else if (!strained) {
+      pace.strain = 0
+    }
+    if (strained && pace.cooldown === 0) {
       next = Math.max(this.minRatio, this.ratio - 0.25)
       pace.calm = 0
     } else if (fps > pace.refresh * 0.95) {
@@ -2047,7 +2181,6 @@ export class WorldScene {
     const raw = this.timer.getDelta()
     const dt = Math.min(raw, 0.1)
     const elapsed = this.timer.getElapsed()
-    this.adaptResolution(raw)
     if (this.reading && this.space) {
       this.space.update(dt, elapsed)
     }
@@ -2055,20 +2188,47 @@ export class WorldScene {
     this.updateZone()
     this.updateMotion()
     this.player.animate(dt, this.moveSpeed, elapsed, !!this.options.reducedMotion)
-    this.remotes.update(dt, elapsed, !!this.options.reducedMotion)
+    const remotesMoved = this.remotes.update(dt, elapsed, !!this.options.reducedMotion)
     this.figure?.update(dt, elapsed, !!this.options.reducedMotion)
     this.updateCamera(dt)
     this.updateStandLayout()
     this.player.root.visible =
       this.standState === 'closed' || this.camera.position.distanceTo(this.player.position.clone().add(EYE)) > HIDE_PLAYER_WITHIN
     if (!this.options.reducedMotion) {
-      this.model.animateClouds(elapsed)
+      if (this.profile.clouds) {
+        this.model.animateClouds(elapsed)
+      }
       if (this.marker.visible) {
         this.marker.scale.setScalar(1 + Math.sin(elapsed * 6) * 0.15)
       }
     }
-    this.sun.position.set(this.player.position.x + 28, 46, this.player.position.z + 18)
-    this.sun.target.position.copy(this.player.position)
+    const sunMoved = this.followSun()
+    const playerMoved = this.trackPlayer()
+    const busy = this.busy
+    const sceneChanged = sunMoved || playerMoved || remotesMoved || busy
+    if (sceneChanged || this.trackCamera()) {
+      this.lastActive = elapsed
+    }
+    if (sceneChanged) {
+      this.shadowDirty = true
+    }
+    const idle = elapsed - this.lastActive > IDLE_AFTER
+    if (idle) {
+      this.pace.frames = 0
+      this.pace.time = 0
+      const idleFps = this.options.reducedMotion ? 2 : this.profile.idleFps
+      if (elapsed - this.lastRender < 1 / idleFps) {
+        return
+      }
+    } else {
+      this.adaptResolution(raw)
+    }
+    this.lastRender = elapsed
+    if (this.profile.shadows && (this.shadowDirty || elapsed - this.lastShadow > SHADOW_REFRESH)) {
+      this.renderer.shadowMap.needsUpdate = true
+      this.shadowDirty = false
+      this.lastShadow = elapsed
+    }
     if (this.activeScene === this.scene) {
       foliageUniforms.uSeeFrom.value.copy(this.camera.position)
       foliageUniforms.uSeeTo.value.copy(this.player.position).add(SEE_TARGET)
@@ -2094,6 +2254,7 @@ export class WorldScene {
     this.renderer.setSize(width, height)
     this.labels.setSize(width, height)
     this.pages.setSize(width, height)
+    this.invalidate()
   }
 
   dispose() {
@@ -2110,6 +2271,9 @@ export class WorldScene {
     window.removeEventListener('keyup', this.onKeyUp)
     window.removeEventListener('blur', this.onBlur)
     document.removeEventListener('visibilitychange', this.onVisibility)
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup'] as const) {
+      window.removeEventListener(type, this.invalidate)
+    }
     this.scene.traverse((node) => {
       const mesh = node as THREE.Mesh
       mesh.geometry?.dispose()

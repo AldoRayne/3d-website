@@ -5,6 +5,7 @@ import { boot, fetchWorld } from '@/api'
 import type { CameraTransition, Layout, WorldObject } from '@/types'
 import { isEditableTarget, isWebGLAvailable, WorldScene, type StandLayout } from '@/world/WorldScene'
 import { STAND_SLUG } from '@/world/stand'
+import { QUALITY_LABELS, readQuality, saveQuality, type Quality, type Tier } from '@/world/quality'
 import { authConfig, currentUser, fetchIslands, inviteLink, logout, renewInviteLink, resetAvatar, resetLayout, saveAvatar, saveLayout, setIslandOpen, type IslandsResponse } from '@/auth'
 import { avatarDiff, resolveAvatar, sameAvatar, type Avatar } from '@/world/avatar'
 import { Presence, type PeerState } from '@/presence'
@@ -42,6 +43,17 @@ const homeUrl = ref(boot.homeUrl)
 const loading = ref(true)
 const error = ref('')
 const webgl = isWebGLAvailable()
+const quality = ref<Quality>(readQuality())
+const qualityTier = ref<Tier | null>(null)
+
+function qualityLabel(key: Quality) {
+  return key === 'auto' && qualityTier.value ? `${QUALITY_LABELS.auto} · ${QUALITY_LABELS[qualityTier.value].toLowerCase()}` : QUALITY_LABELS[key]
+}
+
+function onQualityChange() {
+  saveQuality(quality.value)
+  scene.value?.setQuality(quality.value)
+}
 const touch = window.matchMedia('(pointer: coarse)').matches
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const zone = ref<string | null>(null)
@@ -1022,7 +1034,10 @@ onMounted(async () => {
         },
         avatar: worldAvatar(),
         spawnJitter: realtime,
+        quality: quality.value,
+        onTier: (tier) => (qualityTier.value = tier),
       })
+      qualityTier.value = scene.value.tier
       buildWorld()
       startPresence()
       let lastDoor: string | null = null
@@ -1097,6 +1112,12 @@ onBeforeUnmount(() => {
         <span class="dw-online__dot" aria-hidden="true" />
         На острові ще {{ peerCount }}
       </span>
+      <label v-if="webgl" class="dw-quality">
+        <span class="dw-quality__label">Графіка</span>
+        <select v-model="quality" class="dw-quality__select" @change="onQualityChange">
+          <option v-for="key in (Object.keys(QUALITY_LABELS) as Quality[])" :key="key" :value="key">{{ qualityLabel(key) }}</option>
+        </select>
+      </label>
     </header>
 
     <ObjectList

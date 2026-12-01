@@ -115,6 +115,7 @@ export class RemotePlayers {
   }
 
   update(dt: number, elapsed: number, still: boolean) {
+    let moved = false
     for (const peer of this.peers.values()) {
       const state = peer.state
       if (!state) {
@@ -123,13 +124,17 @@ export class RemotePlayers {
       const { heading, speed, title } = this.pose(peer, state)
       const { player } = peer
       if (!peer.shown || player.position.distanceTo(this.target) > SNAP_DISTANCE) {
+        moved = true
         player.position.copy(this.target)
         player.heading = heading
         peer.shown = true
         player.root.visible = true
       } else {
-        player.position.lerp(this.target, 1 - Math.exp(-dt * FOLLOW_RATE))
         const delta = Math.atan2(Math.sin(heading - player.heading), Math.cos(heading - player.heading))
+        if (Math.abs(speed) > 0.05 || Math.abs(delta) > 1e-3 || player.position.distanceToSquared(this.target) > 1e-6) {
+          moved = true
+        }
+        player.position.lerp(this.target, 1 - Math.exp(-dt * FOLLOW_RATE))
         player.heading += delta * (1 - Math.exp(-dt * TURN_RATE))
       }
       player.animate(dt, speed, elapsed, still)
@@ -139,5 +144,6 @@ export class RemotePlayers {
         peer.label.classList.toggle('is-inside', Boolean(title))
       }
     }
+    return moved
   }
 }
