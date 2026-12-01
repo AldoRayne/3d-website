@@ -1,6 +1,7 @@
 /wp/
 /vendor/
 /wp-config-local.php
+/wp-config-tunnel.php
 
 /wp-content/*
 !/wp-content/plugins/
