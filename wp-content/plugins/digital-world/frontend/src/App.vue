@@ -5,13 +5,14 @@ import { boot, fetchWorld } from '@/api'
 import type { CameraTransition, Layout, WorldObject } from '@/types'
 import { isEditableTarget, isWebGLAvailable, WorldScene, type StandLayout } from '@/world/WorldScene'
 import { STAND_SLUG } from '@/world/stand'
-import { authConfig, currentUser, inviteLink, logout, renewInviteLink, resetAvatar, resetLayout, saveAvatar, saveLayout } from '@/auth'
+import { authConfig, currentUser, fetchIslands, inviteLink, logout, renewInviteLink, resetAvatar, resetLayout, saveAvatar, saveLayout, setIslandOpen, type IslandsResponse } from '@/auth'
 import { avatarDiff, resolveAvatar, sameAvatar, type Avatar } from '@/world/avatar'
 import { Presence, type PeerState } from '@/presence'
 import { applyLayout, layoutDiff } from '@/world/layout'
 import type { Placement, PlacementProblem } from '@/world/WorldModel'
 import IslandToolbar from '@/components/IslandToolbar.vue'
 import IslandGuide from '@/components/IslandGuide.vue'
+import IslandDirectory from '@/components/IslandDirectory.vue'
 import AvatarEditor from '@/components/AvatarEditor.vue'
 import ObjectList from '@/components/ObjectList.vue'
 import DoorCard from '@/components/DoorCard.vue'
@@ -28,6 +29,8 @@ import ReadingHud from '@/components/ReadingHud.vue'
 // AI-NAVIGATOR-OFF import { voiceCommands } from '@/voice-commands'
 
 const LAST_DOOR_KEY = 'dw-last-door'
+
+type BookPage = 'island' | 'avatar' | 'islands'
 
 const stage = ref<HTMLElement | null>(null)
 // AI-NAVIGATOR-OFF const chat = ref<InstanceType<typeof NavigatorChat> | null>(null)
@@ -72,8 +75,12 @@ const islandMode = ref<'top' | 'angled'>('top')
 const islandSelected = ref<string | null>(null)
 const islandProblem = ref('')
 const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
-const bookPage = ref<'island' | 'avatar'>('island')
+const bookPage = ref<BookPage>('island')
 const avatarShown = ref(false)
+const directoryShown = ref(false)
+const directory = ref<IslandsResponse | null>(null)
+const directoryFailed = ref(false)
+const directoryToggling = ref(false)
 const pageTurning = ref(false)
 const avatar = ref<Avatar>(resolveAvatar(currentUser.value?.avatar))
 const avatarStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -88,7 +95,8 @@ const visit = boot.visit ?? null
 let visitLayout: Layout = visit && !Array.isArray(visit.layout) ? visit.layout : {}
 const worldAvatar = () => (visit?.kind === 'admin' ? resolveAvatar(visit.avatar) : avatar.value)
 const memberPage = computed(() => islandShown.value || avatarShown.value)
-const pageStatus = computed(() => (bookPage.value === 'avatar' ? avatarStatus.value : saveStatus.value))
+const bookPageShown = computed(() => memberPage.value || directoryShown.value)
+const pageStatus = computed(() => (bookPage.value === 'avatar' ? avatarStatus.value : bookPage.value === 'islands' ? 'idle' : saveStatus.value))
 const worldObjects = () =>
   visit
     ? applyLayout(objects.value, visitLayout, radius.value)
@@ -290,17 +298,62 @@ async function showAvatarPage() {
   }
 }
 
-async function switchPage(page: 'island' | 'avatar') {
-  if (page === bookPage.value || pageTurning.value || !memberPage.value) {
+async function showDirectory() {
+  if (!scene.value || !bookOpen.value) {
     return
   }
+  bookPage.value = 'islands'
+  void loadDirectory()
+  islandOpening.value = true
+  const shown = await scene.value.showBlankPage()
+  islandOpening.value = false
+  if (shown) {
+    directoryShown.value = true
+  }
+}
+
+async function loadDirectory() {
+  directoryFailed.value = false
+  try {
+    directory.value = await fetchIslands()
+  } catch {
+    directoryFailed.value = true
+  }
+}
+
+async function toggleIslandOpen(open: boolean) {
+  if (!directory.value || directoryToggling.value) {
+    return
+  }
+  directoryToggling.value = true
+  try {
+    directory.value = { ...directory.value, open: await setIslandOpen(open) }
+    showHint(open ? 'Ваш острів тепер відкритий для всіх' : 'Ваш острів знову лише за запрошенням')
+  } catch {
+    showHint('Не вдалося змінити доступ до острова')
+  } finally {
+    directoryToggling.value = false
+  }
+}
+
+async function visitIsland(url: string) {
+  await flushPending()
+  window.location.assign(url)
+}
+
+async function switchPage(page: BookPage) {
+  if (page === bookPage.value || pageTurning.value || !bookPageShown.value) {
+    return
+  }
+  const from = bookPage.value
   pageTurning.value = true
   islandShown.value = false
   avatarShown.value = false
+  directoryShown.value = false
   islandSelected.value = null
   islandProblem.value = ''
   try {
-    await (page === 'avatar' ? showAvatarPage() : showIsland(false))
+    await (page === 'avatar' ? showAvatarPage() : page === 'islands' ? showDirectory() : showIsland(from === 'islands'))
   } finally {
     pageTurning.value = false
   }
@@ -443,6 +496,8 @@ async function signOutFromIsland() {
   islandClosing.value = true
   islandShown.value = false
   avatarShown.value = false
+  directoryShown.value = false
+  bookPage.value = 'island'
   await scene.value?.hidePage()
   try {
     await logout()
@@ -462,6 +517,7 @@ async function closeBook() {
   standLayout.value = null
   islandShown.value = false
   avatarShown.value = false
+  directoryShown.value = false
   bookPage.value = 'island'
   islandOpening.value = false
   islandSelected.value = null
@@ -1072,13 +1128,31 @@ onBeforeUnmount(() => {
             @select="(slug) => scene?.selectIsland(slug)"
           />
           <AvatarEditor v-else-if="avatarShown" :avatar="avatar" @change="onAvatarChange" />
+          <IslandDirectory
+            v-else-if="directoryShown"
+            side="left"
+            :directory="directory"
+            :failed="directoryFailed"
+            :toggling="directoryToggling"
+            @open="toggleIslandOpen"
+          />
           <GuestBookPage v-else-if="!islandOpening && !islandClosing && !pageTurning" side="left" :autofocus="!touch" />
         </Transition>
       </template>
       <template #right>
         <Transition name="dw-bookpage-fade">
+          <IslandDirectory
+            v-if="directoryShown"
+            :side="standLayout.left ? 'right' : 'single'"
+            :directory="directory"
+            :failed="directoryFailed"
+            :toggling="directoryToggling"
+            @open="toggleIslandOpen"
+            @visit="visitIsland"
+            @retry="loadDirectory"
+          />
           <GuestBookPage
-            v-if="!memberPage && !islandOpening && !islandClosing && !pageTurning"
+            v-else-if="!bookPageShown && !islandOpening && !islandClosing && !pageTurning"
             :side="standLayout.left ? 'right' : 'single'"
             :autofocus="!touch && !standLayout.left"
           />
@@ -1086,7 +1160,7 @@ onBeforeUnmount(() => {
       </template>
     </GuestBook>
     <IslandToolbar
-      v-if="(memberPage || pageTurning) && standLayout"
+      v-if="(bookPageShown || pageTurning) && standLayout"
       :page="bookPage"
       :busy="pageTurning"
       :mode="islandMode"

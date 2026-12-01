@@ -1404,6 +1404,92 @@ kbd {
   background: var(--dw-accent);
 }
 
+.dw-island-directory {
+  gap: 0.7em;
+}
+
+.dw-island-directory__toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin-top: 0.4em;
+  color: var(--dw-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dw-island-directory__toggle input {
+  width: 1.15em;
+  height: 1.15em;
+  margin: 0;
+  accent-color: var(--dw-ink-accent);
+}
+
+.dw-island-directory__small {
+  font-size: 0.78em;
+}
+
+.dw-island-directory__list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  min-height: 0;
+}
+
+.dw-island-directory__heading {
+  font-size: 1.35em;
+}
+
+.dw-island-directory__list {
+  display: grid;
+  gap: 0.3em;
+  max-height: 60vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.dw-island-directory__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  padding: 0.5em 0.65em;
+  border-radius: 8px;
+  color: var(--dw-ink);
+  text-decoration: none;
+}
+
+.dw-island-directory__item:hover,
+.dw-island-directory__item:focus-visible {
+  background: rgba(43, 33, 24, 0.08);
+}
+
+.dw-island-directory__name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dw-island-directory__go {
+  flex: none;
+  color: var(--dw-ink-accent);
+  font-size: 0.85em;
+}
+
+.dw-island-directory__retry {
+  margin-left: 0.4em;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dw-ink-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .dw-guestbook__page.is-passthrough .dw-avatar-editor {
   pointer-events: auto;
 }

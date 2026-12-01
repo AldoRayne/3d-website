@@ -90,3 +90,21 @@ export async function renewInviteLink() {
   const data = await request<InviteResponse>('/invite', { method: 'POST' })
   return data.url as string
 }
+
+export interface OpenIsland {
+  id: number
+  name: string
+  url: string
+}
+
+export interface IslandsResponse {
+  open: boolean
+  islands: OpenIsland[]
+}
+
+export const fetchIslands = () => request<IslandsResponse>('/islands')
+
+export async function setIslandOpen(open: boolean) {
+  const data = await request<{ open: boolean }>('/islands', { method: 'PUT', body: JSON.stringify({ open }) })
+  return data.open
+}

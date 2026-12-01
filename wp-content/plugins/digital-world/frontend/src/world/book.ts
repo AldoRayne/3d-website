@@ -339,6 +339,10 @@ export class Book {
     }
   }
 
+  get leafTurn() {
+    return this.state.leaf
+  }
+
   setLeaf(t: number) {
     if (!this.leaf) {
       return

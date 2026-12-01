@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineProps<{
-  page: 'island' | 'avatar'
+  page: 'island' | 'avatar' | 'islands'
   busy: boolean
   mode: 'top' | 'angled'
   selected: string | null
@@ -9,16 +9,17 @@ defineProps<{
   touch: boolean
   sharing?: boolean
 }>()
-const emit = defineEmits<{ page: ['island' | 'avatar']; mode: ['top' | 'angled']; rotate: []; reset: []; signOut: []; invite: [renew: boolean] }>()
+const emit = defineEmits<{ page: ['island' | 'avatar' | 'islands']; mode: ['top' | 'angled']; rotate: []; reset: []; signOut: []; invite: [renew: boolean] }>()
 
 const PAGES = [
   { id: 'island', title: 'Мій острів' },
   { id: 'avatar', title: 'Персонаж' },
+  { id: 'islands', title: 'Острови' },
 ] as const
 </script>
 
 <template>
-  <div class="dw-island-bar" role="toolbar" :aria-label="page === 'avatar' ? 'Мій персонаж' : 'Мій острів'">
+  <div class="dw-island-bar" role="toolbar" :aria-label="page === 'avatar' ? 'Мій персонаж' : page === 'islands' ? 'Острови гравців' : 'Мій острів'">
     <slot />
     <div class="dw-island-bar__group dw-island-bar__group--pages" role="tablist" aria-label="Сторінка книги">
       <button
@@ -65,7 +66,7 @@ const PAGES = [
         Нове посилання
       </button>
     </template>
-    <button type="button" class="dw-island-bar__button dw-island-bar__button--quiet" :disabled="busy" @click="emit('reset')">Скинути</button>
+    <button v-if="page !== 'islands'" type="button" class="dw-island-bar__button dw-island-bar__button--quiet" :disabled="busy" @click="emit('reset')">Скинути</button>
     <button type="button" class="dw-island-bar__button dw-island-bar__button--quiet" :disabled="busy" @click="emit('signOut')">Вийти</button>
     <p class="dw-island-bar__status" role="status" aria-live="polite">
       <span v-if="problem" class="is-problem">{{ problem }}</span>
@@ -73,6 +74,7 @@ const PAGES = [
       <template v-else-if="status === 'saved'">Збережено</template>
       <span v-else-if="status === 'error'" class="is-problem">Не вдалося зберегти</span>
       <template v-else-if="busy">Гортаємо сторінку…</template>
+      <template v-else-if="page === 'islands'">Оберіть острів, щоб вирушити в гості</template>
       <template v-else-if="page === 'avatar'">{{ touch ? 'Проведіть пальцем, щоб повернути персонажа' : 'Потягніть мишею, щоб повернути персонажа' }}</template>
       <template v-else>{{ touch ? 'Перетягніть будинок пальцем' : 'Перетягніть будинок мишею' }}</template>
     </p>

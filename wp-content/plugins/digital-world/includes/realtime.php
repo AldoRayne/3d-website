@@ -6,6 +6,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 const DIGITAL_WORLD_INVITE_META     = 'dw_island_invite';
 const DIGITAL_WORLD_INVITE_PATTERN  = '/^[A-Za-z0-9]{16}$/';
+const DIGITAL_WORLD_OPEN_META       = 'dw_island_open';
+const DIGITAL_WORLD_OPEN_PATTERN    = '/^[1-9]\d{0,9}$/';
+const DIGITAL_WORLD_ISLANDS_LIMIT   = 200;
 const DIGITAL_WORLD_REALTIME_TTL    = 60;
 const DIGITAL_WORLD_REALTIME_LIMIT  = array( 30, MINUTE_IN_SECONDS );
 const DIGITAL_WORLD_INVITE_LIMIT    = array( 10, MINUTE_IN_SECONDS );
@@ -65,6 +68,83 @@ function digital_world_register_realtime_routes() {
 			),
 		)
 	);
+	register_rest_route(
+		DIGITAL_WORLD_REST_NS,
+		'/islands',
+		array(
+			array(
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => 'digital_world_rest_islands',
+				'permission_callback' => 'digital_world_layout_permission',
+			),
+			array(
+				'methods'             => WP_REST_Server::EDITABLE,
+				'callback'            => 'digital_world_rest_set_island_open',
+				'permission_callback' => 'digital_world_layout_permission',
+				'args'                => array(
+					'open' => array(
+						'type'     => 'boolean',
+						'required' => true,
+					),
+				),
+			),
+		)
+	);
+}
+
+function digital_world_island_is_open( $user_id ) {
+	return '1' === get_user_meta( $user_id, DIGITAL_WORLD_OPEN_META, true );
+}
+
+function digital_world_open_island_url( $user_id ) {
+	return add_query_arg( 'island', (int) $user_id, digital_world_url() );
+}
+
+function digital_world_open_island_owner( $code ) {
+	if ( ! is_string( $code ) || ! preg_match( DIGITAL_WORLD_OPEN_PATTERN, $code ) ) {
+		return 0;
+	}
+	$user_id = (int) $code;
+	return get_user_by( 'id', $user_id ) && digital_world_island_is_open( $user_id ) ? $user_id : 0;
+}
+
+function digital_world_rest_islands() {
+	$user_id = get_current_user_id();
+	$users   = get_users(
+		array(
+			'meta_key'   => DIGITAL_WORLD_OPEN_META,
+			'meta_value' => '1',
+			'exclude'    => array( $user_id ),
+			'orderby'    => 'display_name',
+			'order'      => 'ASC',
+			'number'     => DIGITAL_WORLD_ISLANDS_LIMIT,
+		)
+	);
+	return rest_ensure_response(
+		array(
+			'open'    => digital_world_island_is_open( $user_id ),
+			'islands' => array_map(
+				static function ( WP_User $user ) {
+					return array(
+						'id'   => $user->ID,
+						'name' => $user->display_name,
+						'url'  => digital_world_open_island_url( $user->ID ),
+					);
+				},
+				$users
+			),
+		)
+	);
+}
+
+function digital_world_rest_set_island_open( WP_REST_Request $request ) {
+	$user_id = get_current_user_id();
+	if ( $request->get_param( 'open' ) ) {
+		update_user_meta( $user_id, DIGITAL_WORLD_OPEN_META, '1' );
+	} else {
+		delete_user_meta( $user_id, DIGITAL_WORLD_OPEN_META );
+	}
+	return rest_ensure_response( array( 'open' => digital_world_island_is_open( $user_id ) ) );
 }
 
 function digital_world_nonce_permission( WP_REST_Request $request ) {
@@ -119,7 +199,7 @@ function digital_world_rest_revoke_invite() {
 
 function digital_world_invite_boot() {
 	$code    = isset( $_GET['island'] ) ? sanitize_text_field( wp_unslash( $_GET['island'] ) ) : '';
-	$user_id = digital_world_invite_owner( $code );
+	$user_id = digital_world_invite_owner( $code ) ?: digital_world_open_island_owner( $code );
 	if ( ! $user_id || get_current_user_id() === $user_id ) {
 		return null;
 	}
@@ -146,6 +226,9 @@ function digital_world_can_join_room( $room, $invite ) {
 	}
 	$owner = (int) $match[1];
 	if ( get_current_user_id() === $owner || current_user_can( 'list_users' ) ) {
+		return true;
+	}
+	if ( digital_world_island_is_open( $owner ) ) {
 		return true;
 	}
 	return '' !== $invite && digital_world_invite_owner( $invite ) === $owner;

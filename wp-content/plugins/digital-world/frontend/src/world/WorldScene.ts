@@ -956,6 +956,7 @@ export class WorldScene {
       tl.add(book.turnTimeline(false), 0.4)
       start = 1.15
     } else if (turn) {
+      book.setLeaf(0)
       tl.add(book.turnTimeline(true), 0)
       start = 0.75
     }
@@ -1003,6 +1004,21 @@ export class WorldScene {
       }
       return done
     })
+  }
+
+  showBlankPage(): Promise<boolean> {
+    if (this.standState !== 'open') {
+      return Promise.resolve(false)
+    }
+    const { book } = this.model.stand
+    const tl = gsap.timeline()
+    const start = this.island || this.figure ? 0.4 : 0
+    this.shrinkIsland(tl, 0)
+    this.shrinkFigure(tl, 0)
+    book.setLeaf(0)
+    tl.add(book.turnTimeline(true), start)
+    this.speed = this.options.reducedMotion ? 50 : 1
+    return this.play(tl)
   }
 
   updateAvatar(avatar: Avatar) {
@@ -1140,14 +1156,15 @@ export class WorldScene {
   }
 
   hidePage(): Promise<boolean> {
-    if ((!this.island && !this.figure) || this.standState !== 'open') {
+    if ((!this.island && !this.figure && this.model.stand.book.leafTurn === 0) || this.standState !== 'open') {
       return Promise.resolve(false)
     }
     const { book } = this.model.stand
     const tl = gsap.timeline()
+    const start = this.island || this.figure ? 0.4 : 0
     this.shrinkIsland(tl, 0)
     this.shrinkFigure(tl, 0)
-    tl.add(book.turnTimeline(false), 0.4)
+    tl.add(book.turnTimeline(false), start)
     this.speed = this.options.reducedMotion ? 50 : 1
     return this.play(tl).then((done) => {
       this.disposeIsland()
@@ -1325,8 +1342,8 @@ export class WorldScene {
     if (this.figure) {
       this.shrinkFigure(tl, 0)
     }
-    if (island || this.figure) {
-      tl.add(this.model.stand.book.turnTimeline(false), 0.4)
+    if (island || this.figure || this.model.stand.book.leafTurn > 0) {
+      tl.add(this.model.stand.book.turnTimeline(false), island || this.figure ? 0.4 : 0)
       start = 1.25
     }
     tl.add(this.model.stand.book.closeTimeline(), start)
